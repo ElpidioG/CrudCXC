@@ -1,44 +1,22 @@
+require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const mysql = require('mysql2');
 const saltRounds = 10;
 const bcrypt = require('bcryptjs');
 const app = express();
-const PORT = 3001; // El puerto en el que correrá el servidor
+const PORT = process.env.PORT || 3001; // El puerto en el que correrá el servidor
 const jwt = require('jsonwebtoken');
-const JWT_SECRET = 'secreto';
+// Secretos y credenciales vienen del entorno (.env), no del código.
+const JWT_SECRET = process.env.JWT_SECRET || 'dev-only-secret';
 // Middleware para CORS y para poder trabajar con JSON
 app.use(cors());
 app.use(express.json());
 
-// Configuración de la conexión con la base de datos MySQL
-const connection = mysql.createConnection({
-    host: 'localhost',
-    user: 'root', 
-    password: '0417',  
-    database: 'CrudCxC', 
-});
-
-// Conectar a la base de datos
-connection.connect((err) => {
-    if (err) {
-        console.error('Error conectando a la base de datos:', err.stack);
-        return;
-    }
-    console.log('Conexión exitosa a la base de datos.');
-});
-
-
-
-
-
-// Iniciar el servidor
-app.listen(PORT, () => {
-    console.log(`Servidor corriendo en http://localhost:${PORT}`);
-});
-
-
-
+// La conexión se crea al arrancar el servidor (ver el final del archivo).
+// Las pruebas inyectan una conexión falsa con setConnection().
+let connection;
+const setConnection = (c) => { connection = c; };
 
 
 //Balances
@@ -465,44 +443,45 @@ app.get('/api/transacciones', (req, res) => {
 app.post('/api/transacciones', (req, res) => {
     const { tipo_movimiento, tipo_documento_id, numero_documento, fecha, cliente_id, monto } = req.body;
 
-    // Insertar la nueva transacción
-    const queryInsertTransaccion = `
-        INSERT INTO transacciones (tipo_movimiento, tipo_documento_id, numero_documento, fecha, cliente_id, monto) 
-        VALUES (?, ?, ?, ?, ?, ?)`;
+    // Primero se verifica el tipo de documento, para no guardar una
+    // transacción que luego no se puede aplicar al balance.
+    const queryGetTipoDocumento = 'SELECT descripcion FROM tipos_documentos WHERE id = ?';
 
-    connection.query(
-        queryInsertTransaccion,
-        [tipo_movimiento, tipo_documento_id, numero_documento, fecha, cliente_id, monto],
-        (err, result) => {
-            if (err) {
-                console.error("Error al insertar en la base de datos:", err);
-                return res.status(500).send('Error al crear la transacción');
-            }
+    connection.query(queryGetTipoDocumento, [tipo_documento_id], (err, rows) => {
+        if (err) {
+            console.error("Error al obtener el tipo de documento:", err);
+            return res.status(500).send('Error al verificar el tipo de documento');
+        }
 
-            // Obtener el tipo de documento para determinar si es factura o recibo
-            const queryGetTipoDocumento = 'SELECT descripcion FROM tipos_documentos WHERE id = ?';
+        if (rows.length === 0) {
+            return res.status(400).send('Tipo de documento no encontrado');
+        }
 
-            connection.query(queryGetTipoDocumento, [tipo_documento_id], (err, rows) => {
+        const descripcion = rows[0].descripcion.toLowerCase();
+
+        // Determinar el ajuste del balance
+        const balanceAdjustment = descripcion.includes('factura de venta')
+            ? Number(monto) // Factura de venta: suma al balance
+            : descripcion.includes('recibo de pago')
+            ? -Number(monto) // Recibo de pago: resta al balance
+            : 0;
+
+        if (balanceAdjustment === 0) {
+            return res.status(400).send('El tipo de documento no afecta el balance');
+        }
+
+        // Insertar la nueva transacción
+        const queryInsertTransaccion = `
+            INSERT INTO transacciones (tipo_movimiento, tipo_documento_id, numero_documento, fecha, cliente_id, monto) 
+            VALUES (?, ?, ?, ?, ?, ?)`;
+
+        connection.query(
+            queryInsertTransaccion,
+            [tipo_movimiento, tipo_documento_id, numero_documento, fecha, cliente_id, monto],
+            (err, result) => {
                 if (err) {
-                    console.error("Error al obtener el tipo de documento:", err);
-                    return res.status(500).send('Error al verificar el tipo de documento');
-                }
-
-                if (rows.length === 0) {
-                    return res.status(400).send('Tipo de documento no encontrado');
-                }
-
-                const descripcion = rows[0].descripcion.toLowerCase();
-
-                // Determinar el ajuste del balance
-                const balanceAdjustment = descripcion.includes('factura de venta')
-                    ? monto // Factura de venta: suma al balance
-                    : descripcion.includes('recibo de pago')
-                    ? -monto // Recibo de pago: resta al balance
-                    : 0;
-
-                if (balanceAdjustment === 0) {
-                    return res.status(400).send('El tipo de documento no afecta el balance');
+                    console.error("Error al insertar en la base de datos:", err);
+                    return res.status(500).send('Error al crear la transacción');
                 }
 
                 // Actualizar el balance del cliente
@@ -529,9 +508,9 @@ app.post('/api/transacciones', (req, res) => {
                         balanceAdjustment,
                     });
                 });
-            });
-        }
-    );
+            }
+        );
+    });
 });
 // Ruta para obtener una transacción específica
 app.get('/api/transacciones/:id', (req, res) => {
@@ -650,8 +629,6 @@ app.post('/api/login', (req, res) => {
 
         const isPasswordValid = await bcrypt.compare(password, user.password);
         if (!isPasswordValid) {
-            console.log('Contraseña ingresada:', password);
-            console.log('Contraseña almacenada:', user.password);
             return res.status(401).send('Contraseña incorrecta');
         }
 
@@ -663,3 +640,31 @@ app.post('/api/login', (req, res) => {
         res.json({ token });
     });
 });
+
+module.exports = { app, setConnection };
+
+// Arrancar el servidor solo cuando se ejecuta `node server.js`
+// (las pruebas importan la app sin abrir puertos ni conectarse a MySQL).
+if (require.main === module) {
+    // Configuración de la conexión con la base de datos MySQL
+    connection = mysql.createConnection({
+        host: process.env.DB_HOST || 'localhost',
+        user: process.env.DB_USER || 'root',
+        password: process.env.DB_PASSWORD || '',
+        database: process.env.DB_NAME || 'CrudCxC',
+    });
+
+    // Conectar a la base de datos
+    connection.connect((err) => {
+        if (err) {
+            console.error('Error conectando a la base de datos:', err.stack);
+            return;
+        }
+        console.log('Conexión exitosa a la base de datos.');
+    });
+
+    // Iniciar el servidor
+    app.listen(PORT, () => {
+        console.log(`Servidor corriendo en http://localhost:${PORT}`);
+    });
+}
