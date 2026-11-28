@@ -5,10 +5,25 @@ import { jwtDecode } from 'jwt-decode';
 
 export const AuthContext = createContext();
 
+// Pages anyone can open without logging in.
+const PUBLIC_PATHS = ['/', '/landing', '/login', '/Registro'];
+
+// Read the saved token once, so the role is known on the first render.
+const savedSession = () => {
+    const token = localStorage.getItem('token');
+    if (!token) return null;
+    try {
+        return jwtDecode(token);
+    } catch {
+        localStorage.removeItem('token');
+        return null;
+    }
+};
+
 export const AuthProvider = ({ children }) => {
-    const [isAuthenticated, setIsAuthenticated] = useState(!!localStorage.getItem('token'));
-    const [role, setRole] = useState(null);
-    const [username, setUsername] = useState(null);
+    const [isAuthenticated, setIsAuthenticated] = useState(() => !!savedSession());
+    const [role, setRole] = useState(() => savedSession()?.role ?? null);
+    const [username, setUsername] = useState(() => savedSession()?.username ?? null);
 
 
     useEffect(() => {
@@ -36,9 +51,15 @@ export const AuthProvider = ({ children }) => {
         setUsername(null);
     };
 
- if (!role) {
-    window.location.href = '/landing'; 
-}
+    // Send logged-out visitors on private pages to the landing page. Before,
+    // this ran on every render while the role was still null, so each page
+    // load redirected to /landing, and /landing redirected to itself forever.
+    useEffect(() => {
+        if (!role && !PUBLIC_PATHS.includes(window.location.pathname)) {
+            window.location.href = '/landing';
+        }
+    }, [role]);
+
     return (
         <AuthContext.Provider value={{ isAuthenticated, role, username, login, logout }}>
         {children}
