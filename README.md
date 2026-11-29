@@ -4,6 +4,8 @@
 
 A full-stack accounts-receivable system (CXC stands for *cuentas por cobrar*). It tracks customers with credit limits, document types tied to ledger accounts, invoices and payments that move each customer's balance, and accounting entries. It supports two user roles and exports reports to PDF and Excel. The interface is in Spanish.
 
+![Transactions list with filters and PDF/Excel export](docs/transactions.png)
+
 **Stack:** React 18 · React Router 6 · axios · jsPDF · SheetJS · Node.js · Express · MySQL (mysql2) · bcrypt · JWT · Jest · Supertest · GitHub Actions
 
 ## Features
